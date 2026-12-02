@@ -449,6 +449,9 @@ Things worth knowing:
 * **Clients are fiber-safe**: connections come from a mutex-guarded pool, and all class-level state is
   either immutable after class definition or mutex-guarded, which is what Crystal 1.21's parallel
   execution contexts require. Configure clients at boot, not per request.
+* **Idle connections are not trusted**: one idle for `http_idle_timeout` (5 seconds by default, as in
+  the Ruby SDK) is replaced rather than reused, and a reused connection that fails empties the pool,
+  so the retry after a quiet spell reaches DynamoDB instead of another connection it already closed.
 * **Logging** goes to `Log.for("aws.record")` and `Log.for("aws.dynamodb")`, so Lucky's Dexter setup
   picks it up unchanged.
 

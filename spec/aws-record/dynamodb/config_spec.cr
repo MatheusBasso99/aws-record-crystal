@@ -100,6 +100,7 @@ describe Aws::DynamoDB::Config do
       config.connect_timeout.should eq(10.seconds)
       config.read_timeout.should eq(60.seconds)
       config.pool_size.should eq(4)
+      config.http_idle_timeout.should eq(5.seconds)
       config.log.should be_a(::Log)
     end
 
@@ -112,6 +113,14 @@ describe Aws::DynamoDB::Config do
     it "rejects a pool_size below one" do
       without_aws_env do
         expect_raises(ArgumentError, "pool_size must be at least 1") { stub_config(pool_size: 0) }
+      end
+    end
+
+    it "rejects a negative http_idle_timeout" do
+      without_aws_env do
+        expect_raises(ArgumentError, "http_idle_timeout must not be negative") do
+          stub_config(http_idle_timeout: -1.second)
+        end
       end
     end
   end

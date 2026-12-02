@@ -20,6 +20,10 @@ class Aws::DynamoDB::Config
   # Default number of pooled HTTP connections.
   DEFAULT_POOL_SIZE = 4
 
+  # Default for how long a pooled connection may sit idle and still be reused: the Ruby SDK's
+  # `http_idle_timeout` default.
+  DEFAULT_HTTP_IDLE_TIMEOUT = 5.seconds
+
   # The AWS region requests are signed for.
   getter region : String
 
@@ -47,6 +51,10 @@ class Aws::DynamoDB::Config
   # How many HTTP connections the client keeps pooled.
   getter pool_size : Int32
 
+  # How long a pooled connection may sit idle and still be reused. One idle this long or longer is
+  # closed instead: the service, or anything on the way to it, may have hung up on it.
+  getter http_idle_timeout : Time::Span
+
   # The log the client writes to.
   getter log : ::Log
 
@@ -72,11 +80,15 @@ class Aws::DynamoDB::Config
     connect_timeout : Time::Span = 10.seconds,
     read_timeout : Time::Span = 60.seconds,
     pool_size : Int32 = DEFAULT_POOL_SIZE,
+    http_idle_timeout : Time::Span = DEFAULT_HTTP_IDLE_TIMEOUT,
     user_agent_frameworks : Array(String) = [] of String,
     log : ::Log = Log,
   ) : Nil
     raise ArgumentError.new("max_attempts must be at least 1, got #{max_attempts}") if max_attempts < 1
     raise ArgumentError.new("pool_size must be at least 1, got #{pool_size}") if pool_size < 1
+    if http_idle_timeout.negative?
+      raise ArgumentError.new("http_idle_timeout must not be negative, got #{http_idle_timeout}")
+    end
     @stub_responses = stub_responses
     @region = stub_responses ? (region.presence || Region.from_env || Region::STUBBED) : Region.resolve(region)
     @credentials = stub_responses ? (credentials || Credentials.stubbed) : Credentials.resolve(credentials)
@@ -87,6 +99,7 @@ class Aws::DynamoDB::Config
     @connect_timeout = connect_timeout
     @read_timeout = read_timeout
     @pool_size = pool_size
+    @http_idle_timeout = http_idle_timeout
     @log = log
     @user_agent_frameworks = user_agent_frameworks.dup
     @user_agent = build_user_agent

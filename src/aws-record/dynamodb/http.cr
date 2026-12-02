@@ -8,6 +8,13 @@ require "./errors"
 # `HTTP::Client` is not safe for concurrent use, and on Crystal 1.21 a fiber may resume on another
 # thread, so connections are checked out of a mutex guarded pool for the duration of a request and
 # checked back in afterwards. A connection that failed is closed rather than reused.
+#
+# The service, or anything on the way to it, may hang up on an idle connection without the client
+# noticing until its next request fails, and `HTTP::Client` only retries requests that can be
+# replayed, which a DynamoDB POST is not. So the pool hands out the connection checked in last,
+# closes the ones idle for `Config#http_idle_timeout` or longer instead of reusing them, and is
+# emptied when a reused connection fails: every other one has sat idle longer, and the retry must
+# reach the service rather than the next dead connection.
 class Aws::DynamoDB::Transport
   # The raw HTTP response of a DynamoDB call.
   struct Response
@@ -33,7 +40,8 @@ class Aws::DynamoDB::Transport
   # The configuration this transport signs and sends with.
   getter config : Config
 
-  @pool = Deque(HTTP::Client).new
+  # Idle connections, each with when it was checked in, oldest first.
+  @pool = Deque(NamedTuple(client: HTTP::Client, since: Time::Instant)).new
   @mutex = Mutex.new
 
   # Creates a transport for *config*.
@@ -52,19 +60,20 @@ class Aws::DynamoDB::Transport
   # Closes every pooled connection.
   def close : Nil
     @mutex.synchronize do
-      @pool.each(&.close)
+      @pool.each(&.[:client].close)
       @pool.clear
     end
   end
 
   private def exchange(request) : Response
-    client = checkout
+    client, reused = checkout
     begin
       response = client.exec(request)
       checkin(client)
       Response.new(response.status_code, response.body, response.headers["x-amzn-RequestId"]?)
     rescue error : IO::Error | Socket::Error
       client.close
+      close if reused
       raise Errors::NetworkError.new("Could not reach #{config.endpoint}: #{error.message}", error)
     end
   end
@@ -100,14 +109,24 @@ class Aws::DynamoDB::Transport
     config.tls? ? 443 : 80
   end
 
-  private def checkout : HTTP::Client
-    @mutex.synchronize { @pool.shift? } || build_client
+  # The connection checked in last, or a new one when none is pooled, and whether it was reused.
+  # Pooled connections idle for `Config#http_idle_timeout` or longer are closed on the way.
+  private def checkout : {HTTP::Client, Bool}
+    expired = [] of HTTP::Client
+    client = @mutex.synchronize do
+      while (oldest = @pool.first?) && oldest[:since].elapsed >= config.http_idle_timeout
+        expired << @pool.shift[:client]
+      end
+      @pool.pop?.try(&.[:client])
+    end
+    expired.each(&.close)
+    client ? {client, true} : {build_client, false}
   end
 
   private def checkin(client) : Nil
     @mutex.synchronize do
       if @pool.size < config.pool_size
-        @pool << client
+        @pool << {client: client, since: Time.instant}
       else
         client.close
       end

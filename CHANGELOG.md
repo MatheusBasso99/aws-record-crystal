@@ -26,7 +26,8 @@ yet — the license choice still needs the maintainer's confirmation (see `PORT_
   `Aws::Record::Transactions.transact_find`/`.transact_write` with `save`/`put`/`update`/`delete`/`check`
   action builders.
 * `Aws::DynamoDB` — a minimal, typed DynamoDB client written for this shard: 17 operations with typed
-  input/output shapes, SigV4 signing over a mutex-guarded connection pool, retries with full jitter,
+  input/output shapes, SigV4 signing over a mutex-guarded connection pool that replaces connections
+  idle for `http_idle_timeout` and empties itself when a reused one fails, retries with full jitter,
   one error class per DynamoDB error code, pagination, table waiters, and response stubbing
   (`stub_responses`, `api_requests`, `before_request`) for tests.
 * Full spec parity with the gem: 372/372 unit examples (descriptions match one for one) and 45/45
